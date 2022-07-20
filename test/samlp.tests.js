@@ -861,5 +861,55 @@ describe('samlp', function () {
         expect(signature[0].parentNode.nodeName).to.equal('saml:Assertion');
       });
     });
+
+    describe('configured with assertion transform', function() {
+      let body, $, signedAssertion, samlResponse;
+      const CUSTOM_ATTRIBUTE = `<saml:Attribute xmlns:x500="urn:oasis:names:tc:SAML:2.0:profiles:attribute:X500"
+                             x500:Encoding="LDAP"
+                             NameFormat="urn:oasis:names:tc:SAML:2.0:attrname-format:uri"
+                             Name="urn:oid:2.5.4.42"
+                             FriendlyName="givenName">
+                               <saml:AttributeValue xsi:type="xsd:string">Custom Foo</saml:AttributeValue>
+                           </saml:Attribute>`;
+
+      before(function (done) {
+        server.options = {
+          transformAssertion: function (assertion) {
+            const attributes = assertion.getElementsByTagNameNS('urn:oasis:names:tc:SAML:2.0:assertion', 'AttributeStatement')[0];
+            attributes.appendChild(new xmldom.DOMParser().parseFromString(CUSTOM_ATTRIBUTE))
+          }
+        };
+        request.get({
+          jar: request.jar(),
+          uri: 'http://localhost:5050/samlp?SAMLRequest=fZBPb4MwDMW%2FSuQ7fxrYhCygYqumVeo0VOgOu2U0WpEgYXGo9vGXwdDaS2%2BO7fi990vX333HztJQq1UGKz8EJlWjj636zOBQP3kJrPOURN8NWIz2pPbya5RkmfunCKdBBqNRqAW1hEr0ktA2WBUvO%2BR%2BiIPRVje6A1YQSWOd0KNWNPbSVNKc20Ye9rsMTtYOhEEgGgK2cQqtEnYytUyO%2F01g241zy6P4zpVEo9wqskLZDHi4irww9nhSc45xhDH3o%2BT%2BHVj5Z%2BShVXO8W64%2F5iXC57ouvfK1qoG9LZjcAsxQcBI3FzRunxULAsh%2FY7lUNKTBxaV8fl3Dzn8A&RelayState=123'
+        }, function (err, response, b) {
+          if(err) return done(err);
+          expect(response.statusCode).to.equal(200);
+
+          body = b;
+          $ = cheerio.load(body);
+          const SAMLResponse = $('input[name="SAMLResponse"]').attr('value');
+          samlResponse = new Buffer(SAMLResponse, 'base64').toString();
+          signedAssertion = /(<saml:Assertion.*<\/saml:Assertion>)/.exec(samlResponse)[1];
+          done();
+        });
+      });
+
+      it('should return custom attribute extension inside the assertion', function() {
+
+        const doc = new xmldom.DOMParser().parseFromString(signedAssertion);
+        const attributes = doc.documentElement.getElementsByTagName('saml:Attribute');
+        expect(attributes.length).to.equal(6);
+
+        const transformedAttribute = attributes[5];
+        expect(transformedAttribute.getAttribute('NameFormat')).to.equal('urn:oasis:names:tc:SAML:2.0:attrname-format:uri');
+        expect(transformedAttribute.getAttribute('Name')).to.equal('urn:oid:2.5.4.42');
+        expect(transformedAttribute.getAttribute('FriendlyName')).to.equal('givenName');
+        expect(transformedAttribute.childNodes.length).to.equal(1);
+        expect(transformedAttribute.childNodes[0].textContent).to.equal('Custom Foo');
+
+      });
+    });
+
   });
 });
